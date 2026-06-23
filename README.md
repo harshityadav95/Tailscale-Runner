@@ -4,6 +4,8 @@ This repository contains a GitHub Actions workflow that starts an ARM64 GitHub-h
 
 Workflow file: `.github/workflows/tailscale-ping.yml`
 
+Bootstrap script: `tailscale.sh`
+
 ## What the workflow does
 
 - Runs on GitHub's ARM64 Ubuntu runner: `ubuntu-24.04-arm`.
@@ -15,41 +17,132 @@ Workflow file: `.github/workflows/tailscale-ping.yml`
 
 The workflow runs on pushes to `main` and can also be started manually from the GitHub Actions tab with `workflow_dispatch`.
 
-## Required Tailscale setup
+## Bootstrap script
 
-1. Create a Tailscale tag for the GitHub runner, for example:
+Run the helper script from the repository root:
 
-   ```json
-   "tagOwners": {
-     "tag:ci": ["autogroup:admin"]
-   }
+```bash
+./tailscale.sh
+```
+
+The script:
+
+- Regenerates `.github/workflows/tailscale-ping.yml`.
+- Detects the GitHub repository and current branch where possible.
+- Prints the required Tailscale tag, ACL, federated identity, and GitHub secret setup.
+- Lists configured GitHub secret names when `gh` is installed and authenticated.
+- Inspects local Tailscale status when the `tailscale` CLI is installed and connected.
+
+To set the GitHub secrets with the GitHub CLI:
+
+```bash
+./tailscale.sh --set-secrets --client-id '<client-id>' --audience '<audience>'
+```
+
+To use different values:
+
+```bash
+./tailscale.sh --target-ip 100.80.20.80 --tag tag:ci --runner ubuntu-24.04-arm
+```
+
+## Manual setup
+
+The script can create the workflow file and set GitHub secrets, but the Tailscale admin setup must be done in Tailscale first.
+
+### 1. Confirm the target device
+
+Open the Tailscale admin console and confirm that `100.80.20.80` is the device you want the runner to reach.
+
+For this repo, the local check found:
+
+```text
+100.80.20.80    skynet-server
+```
+
+Make sure the device is online and can respond to the kind of ping you need. The workflow checks both Tailscale connectivity and normal ICMP ping.
+
+### 2. Add the runner tag
+
+1. Open the Tailscale admin console.
+2. Go to **Access controls**.
+3. Open the policy file editor.
+4. Find the top-level `tagOwners` section.
+5. Add `tag:ci` if it does not already exist.
+
+Example:
+
+```json
+"tagOwners": {
+  "tag:ci": ["autogroup:admin"]
+}
+```
+
+If your policy already has `tagOwners`, merge the `tag:ci` line into the existing object instead of creating a second `tagOwners` block.
+
+### 3. Allow the runner to reach `100.80.20.80`
+
+In the same Tailscale policy file, add an access rule that allows `tag:ci` to reach the target.
+
+If your policy uses `acls`, add or merge this:
+
+```json
+"acls": [
+  {
+    "action": "accept",
+    "src": ["tag:ci"],
+    "dst": ["100.80.20.80:*"]
+  }
+]
+```
+
+If your policy already has an `acls` array, add only the object inside the existing array.
+
+After editing the policy:
+
+1. Save the policy.
+2. Fix any validation errors shown by Tailscale.
+3. Confirm `tag:ci` is allowed to reach `100.80.20.80`.
+
+### 4. Create the federated identity
+
+1. Open the Tailscale admin console.
+2. Go to **Settings** or **Access controls** and open **Trust credentials**.
+3. Create a new credential.
+4. Choose **OpenID Connect**.
+5. Choose **GitHub Actions** as the issuer if it is available.
+6. Configure the identity for this repository:
+
+   ```text
+   Repository: harshityadav95/Tailscale-Runner
+   Tag: tag:ci
+   Scope: auth_keys
    ```
 
-2. Allow the tagged runner to reach `100.80.20.80` in your Tailscale policy. A minimal ACL-style example is:
+7. Generate the credential.
+8. Copy these two values from Tailscale:
 
-   ```json
-   "acls": [
-     {
-       "action": "accept",
-       "src": ["tag:ci"],
-       "dst": ["100.80.20.80:*"]
-     }
-   ]
+   ```text
+   Client ID
+   Audience
    ```
 
-3. Create a Tailscale federated identity for GitHub Actions.
+The Client ID and Audience are not long-lived secrets like an OAuth secret, but this repo stores them as GitHub repository secrets so the workflow can reference them without hardcoding values.
 
-   Recommended settings:
+### 5. Add GitHub repository secrets
 
-   - Scope: `auth_keys`
-   - Tag: `tag:ci`
-   - Repository restriction: this GitHub repository
+Open this repository on GitHub:
 
-The Tailscale GitHub Action creates an ephemeral node for each workflow run and removes it after the job finishes.
+```text
+https://github.com/harshityadav95/Tailscale-Runner
+```
 
-## GitHub secrets to create
+Then:
 
-Create these as repository secrets in GitHub:
+1. Go to **Settings**.
+2. Go to **Secrets and variables**.
+3. Go to **Actions**.
+4. Click **New repository secret**.
+5. Add the two secrets below.
 
 | Secret name | Value |
 | --- | --- |
@@ -58,13 +151,46 @@ Create these as repository secrets in GitHub:
 
 Do not commit these values to the repository.
 
-The workflow also requires this permission so GitHub can mint the OIDC token used by Tailscale:
+You can also set them with the GitHub CLI:
+
+```bash
+./tailscale.sh --set-secrets --client-id '<client-id>' --audience '<audience>'
+```
+
+### 6. Confirm workflow permissions
+
+The workflow already includes this permission so GitHub can mint the OIDC token used by Tailscale:
 
 ```yaml
 permissions:
   id-token: write
   contents: read
 ```
+
+Do not remove `id-token: write`; workload identity federation needs it.
+
+### 7. Run the workflow
+
+Push the repo to GitHub, then either push to `main` or start the workflow manually:
+
+1. Open the GitHub repository.
+2. Go to **Actions**.
+3. Select **Tailscale ARM ping**.
+4. Click **Run workflow**.
+
+You can also trigger it with the GitHub CLI:
+
+```bash
+gh workflow run .github/workflows/tailscale-ping.yml --repo harshityadav95/Tailscale-Runner --ref main
+```
+
+Watch the run:
+
+```bash
+gh run watch --repo harshityadav95/Tailscale-Runner
+```
+
+The Tailscale GitHub Action creates an ephemeral node for each workflow run and removes it after the job finishes.
 
 ## Alternative secret-based authentication
 
