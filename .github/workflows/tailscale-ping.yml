@@ -29,7 +29,7 @@ jobs:
         run: uname -a
 
       - name: Verify Tailscale connectivity
-        run: tailscale ping --timeout=10s 100.80.20.80
+        run: tailscale ping --until-direct=false --c=3 --timeout=10s 100.80.20.80
 
       - name: ICMP ping target
         run: ping -c 4 -W 5 100.80.20.80
